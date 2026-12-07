@@ -3,8 +3,10 @@
 /// A named property checked after every action.
 pub struct Invariant<S> {
     pub(crate) name: String,
-    pub(crate) check: Box<dyn Fn(&S) -> Result<(), String>>,
+    pub(crate) check: Box<Check<S>>,
 }
+
+type Check<S> = dyn Fn(&S) -> Result<(), String>;
 
 impl<S> Invariant<S> {
     /// Creates an invariant from a boolean predicate.
