@@ -5,6 +5,7 @@ use crate::{Action, Harness, Invariant, Outcome};
 use soroban_sdk::testutils::EnvTestConfig;
 use soroban_sdk::Env;
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::Once;
@@ -78,6 +79,15 @@ pub(crate) fn parse_u64(v: &str) -> Option<u64> {
     }
 }
 
+/// Executed and rejected call counts for a single action.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ActionStats {
+    /// Total times this action was executed.
+    pub executed: u64,
+    /// Times this action was rejected (expected contract error or tolerated trap).
+    pub rejected: u64,
+}
+
 /// Counters from a passing campaign.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
@@ -87,6 +97,51 @@ pub struct Stats {
     pub steps: u64,
     /// Steps rejected by contracts (expected failures).
     pub rejected: u64,
+    /// Per-action executed and rejected counts, keyed by action name.
+    pub actions: BTreeMap<String, ActionStats>,
+    /// Per-invariant check counts, keyed by invariant name.
+    pub invariants: BTreeMap<String, u64>,
+}
+
+impl fmt::Display for Stats {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(
+            f,
+            "runs: {}, steps: {}, rejected: {}",
+            self.runs, self.steps, self.rejected
+        )?;
+        if !self.actions.is_empty() {
+            let w = self
+                .actions
+                .keys()
+                .map(String::len)
+                .max()
+                .unwrap_or(6)
+                .max(6);
+            writeln!(f, "{:<w$}  {:>8}  {:>8}", "action", "executed", "rejected")?;
+            for (name, counts) in &self.actions {
+                writeln!(
+                    f,
+                    "{name:<w$}  {:>8}  {:>8}",
+                    counts.executed, counts.rejected
+                )?;
+            }
+        }
+        if !self.invariants.is_empty() {
+            let w = self
+                .invariants
+                .keys()
+                .map(String::len)
+                .max()
+                .unwrap_or(9)
+                .max(9);
+            writeln!(f, "{:<w$}  {:>8}", "invariant", "checks")?;
+            for (name, checks) in &self.invariants {
+                writeln!(f, "{name:<w$}  {:>8}", checks)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// What went wrong.
@@ -289,8 +344,13 @@ fn new_env() -> Env {
     })
 }
 
-fn check_invariants<S: Harness>(sys: &S, invs: &[Invariant<S>]) -> Option<FailureKind> {
+fn check_invariants<S: Harness>(
+    sys: &S,
+    invs: &[Invariant<S>],
+    stats: &mut Stats,
+) -> Option<FailureKind> {
     for inv in invs {
+        *stats.invariants.entry(inv.name.clone()).or_insert(0) += 1;
         let res = catch_quietly(|| (inv.check)(sys));
         match res {
             Ok(Ok(())) => {}
@@ -333,6 +393,11 @@ fn judge<S>(action: &Action<S>, outcome: Outcome, stats: &mut Stats) -> Option<F
         Outcome::Ok => None,
         Outcome::Rejected(code) => {
             stats.rejected += 1;
+            stats
+                .actions
+                .entry(action.name.to_owned())
+                .or_default()
+                .rejected += 1;
             match (&action.expected, code) {
                 (None, _) => None,
                 (Some(allowed), Some(c)) if allowed.contains(&c) => None,
@@ -345,6 +410,11 @@ fn judge<S>(action: &Action<S>, outcome: Outcome, stats: &mut Stats) -> Option<F
         Outcome::Trap(message) if action.tolerate_traps => {
             let _ = message;
             stats.rejected += 1;
+            stats
+                .actions
+                .entry(action.name.to_owned())
+                .or_default()
+                .rejected += 1;
             None
         }
         Outcome::Trap(message) => Some(FailureKind::Trap {
@@ -364,7 +434,7 @@ fn execute<S: Harness>(
 ) -> Option<(FailureKind, Option<usize>)> {
     let env = new_env();
     let mut sys = S::setup(&env);
-    if let Some(k) = check_invariants(&sys, invs) {
+    if let Some(k) = check_invariants(&sys, invs, stats) {
         return Some((k, None));
     }
     let metered = cfg.max_cpu_instructions.is_some() || cfg.max_memory_bytes.is_some();
@@ -377,6 +447,11 @@ fn execute<S: Harness>(
         }
         let res = catch_quietly(|| (action.run)(&mut sys, args));
         stats.steps += 1;
+        stats
+            .actions
+            .entry(action.name.to_owned())
+            .or_default()
+            .executed += 1;
         let outcome = res.unwrap_or_else(|p| Outcome::Trap(panic_message(p)));
         if let Some(kind) = judge(action, outcome, stats) {
             return Some((kind, Some(i)));
@@ -398,7 +473,7 @@ fn execute<S: Harness>(
                 ));
             }
         }
-        if let Some(k) = check_invariants(&sys, invs) {
+        if let Some(k) = check_invariants(&sys, invs, stats) {
             return Some((k, Some(i)));
         }
     }

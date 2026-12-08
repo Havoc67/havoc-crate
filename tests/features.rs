@@ -93,3 +93,30 @@ fn reports_a_local_budget_limit() {
     assert!(matches!(failure.kind, FailureKind::Budget { .. }));
     assert!(failure.step_index.is_some());
 }
+
+#[test]
+fn stats_tracks_per_action_calls_and_per_invariant_checks() {
+    let stats = havoc::run::<Sac>(config());
+    assert!(
+        stats.actions.get("mint").is_some_and(|a| a.executed > 0),
+        "mint should be executed: {stats}"
+    );
+    assert!(
+        stats.actions.get("burn").is_some_and(|a| a.rejected > 0),
+        "burn should have rejections: {stats}"
+    );
+    let checked_multiple: Vec<_> = stats
+        .invariants
+        .iter()
+        .filter(|(_, &count)| count > 1)
+        .collect();
+    assert!(
+        checked_multiple.len() >= 2,
+        "expected at least two distinct invariants checked more than once: {stats}"
+    );
+    let table = stats.to_string();
+    assert!(table.contains("action"), "{table}");
+    assert!(table.contains("mint"), "{table}");
+    assert!(table.contains("invariant"), "{table}");
+    assert!(table.contains("checks"), "{table}");
+}
