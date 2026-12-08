@@ -187,3 +187,20 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md). Planned work is in [docs/wave-issues.md
 ## License
 
 [Apache-2.0](LICENSE)
+
+### Campaign statistics table
+
+`havoc::run` returns [`Stats`], which implements `Display` to show per-action execution/rejection counts and per-invariant check counts:
+
+```text
+runs: 100, steps: 1042, rejected: 187
+action          executed  rejected
+advance_ledger       251         0
+advance_time         263         0
+burn                 261       187
+mint                 267         0
+invariant                      checks
+sep41.no_negative_allowance      1142
+sep41.no_negative_balance        1142
+sep41.supply_conservation        1142
+```

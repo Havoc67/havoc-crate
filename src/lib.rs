@@ -21,7 +21,7 @@ pub use gen::{Actor, Amount, Arg, Bytes, Gen, Param};
 pub use harness::Harness;
 pub use invariant::Invariant;
 pub use ledger::{advance_ledger, advance_time};
-pub use runner::{check, replay, run, Config, Failure, FailureKind, Stats, Step};
+pub use runner::{check, replay, run, ActionStats, Config, Failure, FailureKind, Stats, Step};
 
 /// Everything a harness file usually needs.
 pub mod prelude {
