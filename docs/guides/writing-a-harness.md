@@ -60,3 +60,8 @@ the signers you intend, and expect auth failures (they arrive as `Rejected(None)
 
 `havoc::advance_ledger` moves the ledger sequence by 1 to 1,000 and the timestamp by 5 seconds per ledger.
 `havoc::advance_time` moves only the timestamp, by 1 second to 30 days. Add either as an ordinary action.
+
+## Checking `require_auth` enforcement
+
+Attach `.signed_by(|s, args| vec![...])` to any action that should require authorization, then set `Config { check_auth: true, ..Config::default() }`.
+Havoc probes each signed action with no mocked authorizations (`env.mock_auths(&[])`) first and verifies that an unsigned call cannot succeed, then verifies that the declared signers were authorized on a succeeding call. A contract that omits `require_auth()` is reported as `FailureKind::MissingAuth`.
