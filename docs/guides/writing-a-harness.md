@@ -29,6 +29,9 @@ action!("swap", |s: Self, who: Actor, a_to_b: bool, amt: Amount<1, 10_000>| {
 - `tolerate_traps()` is for actions that are expected to panic (rarely right; prefer fixing the contract).
 - Action names must be unique; Havoc panics on duplicates.
 
+See [`examples/expected_errors.rs`](../../examples/expected_errors.rs) (`cargo run --example expected_errors`) for a runnable demonstration of `expect_errors`, unexpected error findings, and `tolerate_traps`.
+
+
 ### Choosing amounts
 
 Plain random amounts rarely match real balances, so most calls are rejected and the campaign explores little.
