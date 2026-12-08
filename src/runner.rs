@@ -26,6 +26,10 @@ pub struct Config {
     pub max_memory_bytes: Option<u64>,
     /// Remove steps from a failing sequence while it still fails the same way.
     pub shrink: bool,
+    /// When `true`, actions declaring `.signed_by(..)` are probed without authorization
+    /// first (`env.mock_auths(&[])`) to verify `require_auth` is enforced, then run with
+    /// authorization verified against the declared signers.
+    pub check_auth: bool,
 }
 
 impl Default for Config {
@@ -37,6 +41,7 @@ impl Default for Config {
             max_cpu_instructions: None,
             max_memory_bytes: None,
             shrink: true,
+            check_auth: false,
         }
     }
 }
@@ -122,6 +127,11 @@ pub enum FailureKind {
         /// Memory bytes used.
         mem: u64,
     },
+    /// An action with declared signers succeeded without enforcing `require_auth`.
+    MissingAuth {
+        /// Action name.
+        action: String,
+    },
 }
 
 impl FailureKind {
@@ -134,6 +144,7 @@ impl FailureKind {
             (Trap { action: a, .. }, Trap { action: b, .. }) => a == b,
             (UnexpectedError { action: a, .. }, UnexpectedError { action: b, .. }) => a == b,
             (Budget { action: a, .. }, Budget { action: b, .. }) => a == b,
+            (MissingAuth { action: a }, MissingAuth { action: b }) => a == b,
             _ => false,
         }
     }
@@ -154,6 +165,10 @@ impl fmt::Display for FailureKind {
             FailureKind::Budget { action, cpu, mem } => write!(
                 f,
                 "action `{action}` exceeded the budget limit (cpu={cpu}, mem={mem})"
+            ),
+            FailureKind::MissingAuth { action } => write!(
+                f,
+                "action `{action}` succeeded without required authorization"
             ),
         }
     }
@@ -375,9 +390,53 @@ fn execute<S: Harness>(
             // invariant check. The host also resets the budget before every top-level call.
             env.cost_estimate().budget().reset_default();
         }
-        let res = catch_quietly(|| (action.run)(&mut sys, args));
+        let outcome = if cfg.check_auth {
+            if let Some(signers_fn) = &action.signers {
+                let declared = signers_fn(&sys, args);
+                if !declared.is_empty() {
+                    // Probe 1: run with no mocked authorizations; must not succeed.
+                    env.mock_auths(&[]);
+                    let unsigned = catch_quietly(|| (action.run)(&mut sys, args))
+                        .unwrap_or_else(|p| Outcome::Trap(panic_message(p)));
+                    if matches!(unsigned, Outcome::Ok) {
+                        stats.steps += 1;
+                        return Some((
+                            FailureKind::MissingAuth {
+                                action: action.name.to_owned(),
+                            },
+                            Some(i),
+                        ));
+                    }
+                    // Probe 2: run with mocked auths and verify every declared signer was checked.
+                    env.mock_all_auths();
+                    let signed = catch_quietly(|| (action.run)(&mut sys, args))
+                        .unwrap_or_else(|p| Outcome::Trap(panic_message(p)));
+                    if matches!(signed, Outcome::Ok) {
+                        let recorded: Vec<_> = env.auths().into_iter().map(|(a, _)| a).collect();
+                        if !declared.iter().all(|req| recorded.contains(req)) {
+                            stats.steps += 1;
+                            return Some((
+                                FailureKind::MissingAuth {
+                                    action: action.name.to_owned(),
+                                },
+                                Some(i),
+                            ));
+                        }
+                    }
+                    signed
+                } else {
+                    catch_quietly(|| (action.run)(&mut sys, args))
+                        .unwrap_or_else(|p| Outcome::Trap(panic_message(p)))
+                }
+            } else {
+                catch_quietly(|| (action.run)(&mut sys, args))
+                    .unwrap_or_else(|p| Outcome::Trap(panic_message(p)))
+            }
+        } else {
+            catch_quietly(|| (action.run)(&mut sys, args))
+                .unwrap_or_else(|p| Outcome::Trap(panic_message(p)))
+        };
         stats.steps += 1;
-        let outcome = res.unwrap_or_else(|p| Outcome::Trap(panic_message(p)));
         if let Some(kind) = judge(action, outcome, stats) {
             return Some((kind, Some(i)));
         }

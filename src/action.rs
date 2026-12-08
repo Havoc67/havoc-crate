@@ -2,7 +2,7 @@
 
 use crate::gen::{Arg, Gen};
 use soroban_sdk::xdr::ScErrorType;
-use soroban_sdk::InvokeError;
+use soroban_sdk::{Address, InvokeError};
 
 /// What happened when an action ran.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,12 +76,14 @@ pub(crate) fn classify(error: soroban_sdk::Error) -> Outcome {
 }
 
 type RunFn<S> = Box<dyn Fn(&mut S, &[Arg]) -> Outcome>;
+type SignersFn<S> = Box<dyn Fn(&S, &[Arg]) -> Vec<Address>>;
 
 /// A fuzzable call. Build one with [`action!`](crate::action!).
 pub struct Action<S> {
     pub(crate) name: &'static str,
     pub(crate) gens: Vec<fn(&mut Gen) -> Arg>,
     pub(crate) run: RunFn<S>,
+    pub(crate) signers: Option<SignersFn<S>>,
     pub(crate) expected: Option<Vec<u32>>,
     pub(crate) tolerate_traps: bool,
 }
@@ -97,9 +99,16 @@ impl<S> Action<S> {
             name,
             gens,
             run: Box::new(run),
+            signers: None,
             expected: None,
             tolerate_traps: false,
         }
+    }
+
+    /// Declares the addresses that must authorize this action when `Config::check_auth` is enabled.
+    pub fn signed_by(mut self, f: impl Fn(&S, &[Arg]) -> Vec<Address> + 'static) -> Self {
+        self.signers = Some(Box::new(f));
+        self
     }
 
     /// Only the listed contract error codes are acceptable rejections; any other
