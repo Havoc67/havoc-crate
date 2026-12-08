@@ -162,6 +162,8 @@ fn finds_and_shrinks_an_accounting_bug() {
     assert_eq!(failure.steps.len(), 2, "{failure}");
     assert_eq!(failure.steps[0].action, "deposit");
     assert_eq!(failure.steps[1].action, "transfer");
+    assert_eq!(failure.steps[0].args[1], Arg::Int(1), "{failure}");
+    assert_eq!(failure.steps[1].args[2], Arg::Int(1), "{failure}");
     assert_eq!(failure.step_index, Some(1));
     let report = failure.to_string();
     println!("{report}");
@@ -300,4 +302,49 @@ fn a_panic_reported_as_a_host_error_is_a_trap_not_a_rejection() {
     );
     assert_eq!(failure.steps.len(), 1);
     assert_eq!(failure.steps[0].args[1], Arg::Int(0));
+}
+
+struct BoundedVault {
+    vault: VaultClient<'static>,
+    users: Vec<Address>,
+}
+
+impl Harness for BoundedVault {
+    fn setup(env: &Env) -> Self {
+        let id = env.register(Vault, ());
+        BoundedVault {
+            vault: VaultClient::new(env, &id),
+            users: (0..Self::ACTORS).map(|_| Address::generate(env)).collect(),
+        }
+    }
+
+    fn actions() -> Vec<Action<Self>> {
+        vec![
+            action!("deposit", |s: Self, who: Actor, amt: Amount<7, 500>| {
+                s.vault.try_deposit(&s.users[who.index()], &amt.0)
+            }),
+            action!(
+                "transfer",
+                |s: Self, from: Actor, to: Actor, amt: Amount<5, 500>| {
+                    s.vault
+                        .try_transfer(&s.users[from.index()], &s.users[to.index()], &amt.0)
+                }
+            )
+            .expect_errors(&[VaultError::Insufficient as u32]),
+        ]
+    }
+
+    fn invariants() -> Vec<Invariant<Self>> {
+        vec![invariant!("balances sum to total", |s: Self| {
+            s.users.iter().map(|u| s.vault.balance(u)).sum::<i128>() == s.vault.total()
+        })]
+    }
+}
+
+#[test]
+fn integer_shrinking_respects_parameter_bounds() {
+    let failure = havoc::check::<BoundedVault>(config(11)).expect_err("self-transfer bug");
+    assert_eq!(failure.steps.len(), 2, "{failure}");
+    assert_eq!(failure.steps[0].args[1], Arg::Int(7), "{failure}");
+    assert_eq!(failure.steps[1].args[2], Arg::Int(5), "{failure}");
 }

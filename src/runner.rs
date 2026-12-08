@@ -447,6 +447,88 @@ fn shrink<S: Harness>(
             }
         }
     }
+
+    // Shrink integer arguments towards the low end of each parameter's recorded range,
+    // repeating passes so coupled values across steps (e.g. deposit + transfer) shrink together.
+    let mut changed = true;
+    while changed && tries < SHRINK_BUDGET {
+        changed = false;
+        for step_idx in 0..steps.len() {
+            if tries >= SHRINK_BUDGET {
+                break;
+            }
+            let action_idx = steps[step_idx].0;
+            let arg_count = steps[step_idx].1.len();
+            for arg_idx in 0..arg_count {
+                if tries >= SHRINK_BUDGET {
+                    break;
+                }
+                let Some((min, max)) = actions[action_idx].ranges.get(arg_idx).copied().flatten()
+                else {
+                    continue;
+                };
+                let Arg::Int(cur) = steps[step_idx].1[arg_idx] else {
+                    continue;
+                };
+                if cur <= min {
+                    continue;
+                }
+                let cur = cur.min(max);
+
+                // Fast path: try the low end of the range directly.
+                let mut candidate = steps.clone();
+                candidate[step_idx].1[arg_idx] = Arg::Int(min);
+                tries += 1;
+                let mut scratch = Stats::default();
+                if let Some((kind, Some(at))) =
+                    execute::<S>(actions, invs, &candidate, cfg, &mut scratch)
+                {
+                    if kind.same_as(&found.0) {
+                        candidate.truncate(at + 1);
+                        steps = candidate;
+                        found = (kind, Some(at));
+                        changed = true;
+                        break;
+                    }
+                }
+
+                // Binary search between `lo` (known not to fail) and `hi` (known to fail).
+                let mut lo = min;
+                let mut hi = cur;
+                while lo < hi && tries < SHRINK_BUDGET {
+                    let span = (hi as u128).wrapping_sub(lo as u128);
+                    if span <= 1 {
+                        break;
+                    }
+                    let mid = (lo as u128).wrapping_add(span / 2) as i128;
+                    if mid < min || mid > max || mid == hi {
+                        break;
+                    }
+                    let mut candidate = steps.clone();
+                    candidate[step_idx].1[arg_idx] = Arg::Int(mid);
+                    tries += 1;
+                    let mut scratch = Stats::default();
+                    match execute::<S>(actions, invs, &candidate, cfg, &mut scratch) {
+                        Some((kind, Some(at))) if kind.same_as(&found.0) => {
+                            candidate.truncate(at + 1);
+                            steps = candidate;
+                            found = (kind, Some(at));
+                            hi = mid;
+                            changed = true;
+                            if step_idx >= steps.len() {
+                                break;
+                            }
+                        }
+                        _ => lo = mid,
+                    }
+                }
+                if step_idx >= steps.len() {
+                    break;
+                }
+            }
+        }
+    }
+
     (steps, found)
 }
 

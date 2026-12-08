@@ -95,6 +95,10 @@ pub trait Param: Sized {
     fn generate(g: &mut Gen) -> Arg;
     /// Converts a generated argument into the parameter value.
     fn from_arg(arg: &Arg) -> Self;
+    /// Inclusive `(min, max)` bounds for integer parameters, used by the shrinker.
+    fn int_range() -> Option<(i128, i128)> {
+        None
+    }
 }
 
 /// Index of an actor in `0..Harness::ACTORS`. Use `.index()` to pick an address.
@@ -139,6 +143,9 @@ impl<const MIN: i128, const MAX: i128> Param for Amount<MIN, MAX> {
             Arg::Int(v) => Amount(*v),
             other => panic!("expected Int argument, got {other:?}"),
         }
+    }
+    fn int_range() -> Option<(i128, i128)> {
+        Some((MIN, MAX))
     }
 }
 
@@ -187,6 +194,9 @@ macro_rules! int_param {
                     Arg::Int(v) => *v as $t,
                     other => panic!("expected Int argument, got {other:?}"),
                 }
+            }
+            fn int_range() -> Option<(i128, i128)> {
+                Some((<$t>::MIN as i128, <$t>::MAX as i128))
             }
         }
     )*};

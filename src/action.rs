@@ -81,6 +81,7 @@ type RunFn<S> = Box<dyn Fn(&mut S, &[Arg]) -> Outcome>;
 pub struct Action<S> {
     pub(crate) name: &'static str,
     pub(crate) gens: Vec<fn(&mut Gen) -> Arg>,
+    pub(crate) ranges: Vec<Option<(i128, i128)>>,
     pub(crate) run: RunFn<S>,
     pub(crate) expected: Option<Vec<u32>>,
     pub(crate) tolerate_traps: bool,
@@ -93,13 +94,21 @@ impl<S> Action<S> {
         gens: Vec<fn(&mut Gen) -> Arg>,
         run: impl Fn(&mut S, &[Arg]) -> Outcome + 'static,
     ) -> Self {
+        let ranges = vec![None; gens.len()];
         Action {
             name,
             gens,
+            ranges,
             run: Box::new(run),
             expected: None,
             tolerate_traps: false,
         }
+    }
+
+    /// Records per-parameter inclusive integer bounds used when shrinking arguments.
+    pub fn with_ranges(mut self, ranges: Vec<Option<(i128, i128)>>) -> Self {
+        self.ranges = ranges;
+        self
     }
 
     /// Only the listed contract error codes are acceptable rejections; any other
@@ -150,6 +159,7 @@ macro_rules! action {
                 $crate::IntoOutcome::into_outcome($body)
             },
         )
+        .with_ranges(vec![$(<$t as $crate::Param>::int_range()),*])
     };
 }
 
