@@ -70,3 +70,9 @@ Action bodies return either `()` or the result of a generated client's `try_*` m
 | a panic in the action body itself | `Trap` (a finding) |
 
 Use `try_*` client methods in actions. A plain client call panics on any error, so even expected errors become traps.
+
+## TTL expiry checks (`Config::check_ttl`)
+
+Since Protocol 23, the Soroban test host automatically restores archived persistent and instance entries whenever they are accessed through the SDK (including `storage().persistent().get_ttl(...)`). As a result, reading TTLs through the SDK silently hides missing `extend_ttl` calls.
+
+When `Config::check_ttl` is enabled, Havoc inspects `env.to_snapshot()` directly after each step — reading the raw host storage map without restoring archived entries — and reports `FailureKind::ExpiredEntry { contract, key, live_until }` if any persistent or instance entry has `live_until < current_ledger`.

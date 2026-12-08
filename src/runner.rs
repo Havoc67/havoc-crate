@@ -26,6 +26,9 @@ pub struct Config {
     pub max_memory_bytes: Option<u64>,
     /// Remove steps from a failing sequence while it still fails the same way.
     pub shrink: bool,
+    /// Check after each step whether any persistent or instance contract-data entry's
+    /// live-until ledger has fallen below the current ledger (without restoring it).
+    pub check_ttl: bool,
 }
 
 impl Default for Config {
@@ -37,6 +40,7 @@ impl Default for Config {
             max_cpu_instructions: None,
             max_memory_bytes: None,
             shrink: true,
+            check_ttl: false,
         }
     }
 }
@@ -122,6 +126,15 @@ pub enum FailureKind {
         /// Memory bytes used.
         mem: u64,
     },
+    /// A persistent or instance storage entry expired (live-until ledger < current ledger).
+    ExpiredEntry {
+        /// Contract address owning the entry.
+        contract: String,
+        /// Storage key of the expired entry.
+        key: String,
+        /// Last ledger on which the entry was live.
+        live_until: u32,
+    },
 }
 
 impl FailureKind {
@@ -134,6 +147,18 @@ impl FailureKind {
             (Trap { action: a, .. }, Trap { action: b, .. }) => a == b,
             (UnexpectedError { action: a, .. }, UnexpectedError { action: b, .. }) => a == b,
             (Budget { action: a, .. }, Budget { action: b, .. }) => a == b,
+            (
+                ExpiredEntry {
+                    contract: ca,
+                    key: ka,
+                    ..
+                },
+                ExpiredEntry {
+                    contract: cb,
+                    key: kb,
+                    ..
+                },
+            ) => ca == cb && ka == kb,
             _ => false,
         }
     }
@@ -154,6 +179,14 @@ impl fmt::Display for FailureKind {
             FailureKind::Budget { action, cpu, mem } => write!(
                 f,
                 "action `{action}` exceeded the budget limit (cpu={cpu}, mem={mem})"
+            ),
+            FailureKind::ExpiredEntry {
+                contract,
+                key,
+                live_until,
+            } => write!(
+                f,
+                "storage entry `{key}` on contract `{contract}` expired at ledger {live_until}"
             ),
         }
     }
@@ -396,6 +429,11 @@ fn execute<S: Harness>(
                     },
                     Some(i),
                 ));
+            }
+        }
+        if cfg.check_ttl {
+            if let Some(k) = crate::ttl::find_expired_entry(&env) {
+                return Some((k, Some(i)));
             }
         }
         if let Some(k) = check_invariants(&sys, invs) {
