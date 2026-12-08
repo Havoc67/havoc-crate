@@ -32,7 +32,13 @@ campaigns and `AmmSystem<Wasm>` for budget checks.
 One swap of 1,000 token A into a pool holding 100,000 A and 100,000 B, measured by
 `harnesses/tests/wasm.rs::wasm_costs_more_than_native_for_the_same_swap`:
 
-MEASURED_TABLE
+| Build | CPU instructions | Memory bytes |
+| --- | --- | --- |
+| Native registration | 355,326 | 137,833 |
+| Compiled Wasm | 1,605,493 | 2,567,708 |
+
+Measured in havoc-target's CI on 2026-12-08 (`soroban-sdk` 30, Wasm built with `--optimize=false`). The Wasm build
+uses about 4.5 times the CPU and 19 times the memory of the native one.
 
 ## Choosing limits
 
