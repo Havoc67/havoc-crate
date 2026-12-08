@@ -1,0 +1,34 @@
+name: Nightly Campaign
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: "Number of Havoc campaign runs (HAVOC_RUNS)"
+        required: false
+        default: "5000"
+        type: string
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run long Havoc campaign
+        id: campaign
+        env:
+          HAVOC_RUNS: ${{ inputs.runs || '5000' }}
+        run: |
+          set -o pipefail
+          cargo test --all-targets --locked -- --nocapture 2>&1 | tee nightly-campaign-report.txt
+      - name: Upload failure report artifact
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: havoc-nightly-failure-report
+          path: nightly-campaign-report.txt
+          retention-days: 30
